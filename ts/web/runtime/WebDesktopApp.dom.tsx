@@ -132,6 +132,8 @@ import { isSharingPhoneNumberWithEverybody } from '../../util/phoneNumberSharing
 import { isKnownProtoEnumMember } from '../../util/isKnownProtoEnumMember.std.ts';
 import * as Bytes from '../../Bytes.std.ts';
 import { getDirectSendAccessKey } from '../directSendAccessKey.dom.ts';
+import { loadWebSettings } from './webSettings.dom.ts';
+import { WebMessageNotifications } from './webNotifications.dom.ts';
 
 const VIDEO_THUMBNAIL_MAX_SIDE = 480;
 const VIDEO_THUMBNAIL_QUALITY = 0.82;
@@ -2386,6 +2388,7 @@ export function WebDesktopApp({
   const [backupImportScreenState, setBackupImportScreenState] =
     useState<BackupImportScreenState>();
   const [isRelinkRequired, setIsRelinkRequired] = useState(false);
+  const [messageNotifications] = useState(() => new WebMessageNotifications());
 
   useEffect(() => {
     linkedSessionRef.current = linkedSession;
@@ -2418,6 +2421,30 @@ export function WebDesktopApp({
     linkedSession?.credentials?.username,
     linkedSession?.linkedAt,
   ]);
+
+  useEffect(() => {
+    const clearVisibleConversation = (): void => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+        return;
+      }
+      const conversationId = getSelectedConversationId(store.getState());
+      if (conversationId) {
+        messageNotifications.clearConversation(conversationId);
+      }
+    };
+    const unsubscribe = store.subscribe(clearVisibleConversation);
+    window.addEventListener('focus', clearVisibleConversation);
+    document.addEventListener('visibilitychange', clearVisibleConversation);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', clearVisibleConversation);
+      document.removeEventListener(
+        'visibilitychange',
+        clearVisibleConversation
+      );
+      messageNotifications.clear();
+    };
+  }, [messageNotifications, messageStreamSessionKey, store]);
 
   const persistShellToStorage = useCallback(
     (next: ChatShellState) => {
@@ -4334,7 +4361,8 @@ export function WebDesktopApp({
           : undefined;
         const isSelectedVisible =
           selectedConversationId === event.message.conversationId &&
-          document.visibilityState === 'visible';
+          document.visibilityState === 'visible' &&
+          document.hasFocus();
         const message: WebMessage =
           event.message.direction === 'incoming'
             ? {
@@ -4397,6 +4425,53 @@ export function WebDesktopApp({
         }
         if (shouldDispatchMessage) {
           await dispatchMessage({ ...event, message });
+          const conversation =
+            nextShellForSideEffects?.conversationLookup[message.conversationId];
+          if (conversation && toDesktopMessage(message).type === 'incoming') {
+            const { i18n } = window.SignalContext;
+            const sender = window.ConversationController.get(
+              message.sourceServiceId
+            );
+            const senderName = sender?.getTitle() ?? i18n('icu:unknownContact');
+            const isGroup =
+              conversation.type === 'group' ||
+              conversation.conversationType === 'group';
+            const ourAci =
+              currentLinkedSession.credentials?.aci ??
+              currentLinkedSession.account.aci;
+            messageNotifications.show({
+              message,
+              conversation,
+              settings: loadWebSettings(),
+              title: isGroup
+                ? i18n('icu:notificationSenderInGroup', {
+                    sender: senderName,
+                    group: getConversationTitle(conversation),
+                  })
+                : getConversationTitle(conversation),
+              body: getWebMessagePreviewText(message),
+              newMessageText: i18n('icu:newMessage'),
+              isConversationOpen:
+                getSelectedConversationId(store.getState()) ===
+                  message.conversationId &&
+                document.visibilityState === 'visible' &&
+                document.hasFocus(),
+              isMentionOrReply: Boolean(
+                ourAci &&
+                (message.quote?.authorAci === ourAci ||
+                  message.bodyRanges?.some(
+                    range =>
+                      'mentionAci' in range && range.mentionAci === ourAci
+                  ))
+              ),
+              onOpenConversation: (conversationId, messageId) => {
+                window.reduxActions.conversations.showConversation({
+                  conversationId,
+                  messageId,
+                });
+              },
+            });
+          }
         }
       } else if (event.type === 'pin-message') {
         void applyRemotePinnedMessage(event).then(applied => {
@@ -5055,7 +5130,12 @@ export function WebDesktopApp({
     return () => {
       abortController.abort();
     };
-  }, [handleDeviceDelinked, messageStreamSessionKey]);
+  }, [
+    handleDeviceDelinked,
+    messageNotifications,
+    messageStreamSessionKey,
+    store,
+  ]);
 
   const appState = {
     ...store.getState().app,

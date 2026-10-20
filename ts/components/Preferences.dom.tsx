@@ -18,6 +18,7 @@ import type { RowType } from '@signalapp/sqlcipher';
 import type { BackupLevel } from '@signalapp/libsignal-client/zkgroup.js';
 import { ChatColorPicker } from './ChatColorPicker.dom.tsx';
 import { Checkbox } from './Checkbox.dom.tsx';
+import { WebNotificationSettings } from '../web/runtime/WebNotificationSettings.dom.tsx';
 import { WidthBreakpoint } from './_util.std.ts';
 import { DisappearingTimeDialog } from './DisappearingTimeDialog.dom.tsx';
 import { PhoneNumberDiscoverability } from '../util/phoneNumberDiscoverability.std.ts';
@@ -1580,6 +1581,9 @@ export function Preferences({
             name="notifications"
             onChange={onNotificationsChange}
           />
+          {isSignalWebRuntime && (
+            <WebNotificationSettings enabled={hasNotifications} />
+          )}
           {!isSignalWebRuntime && (
             <Checkbox
               checked={hasCallNotifications}
@@ -1635,23 +1639,25 @@ export function Preferences({
             }
           />
         </SettingsRow>
-        <SettingsRow>
-          <Checkbox
-            checked={hasAudioNotifications}
-            label={i18n('icu:audioNotificationDescription')}
-            moduleClassName="Preferences__checkbox"
-            name="audioNotification"
-            onChange={onAudioNotificationsChange}
-          />
-          <Checkbox
-            checked={hasMessageAudio}
-            description={i18n('icu:Preferences__message-audio-description')}
-            label={i18n('icu:Preferences__message-audio-title')}
-            moduleClassName="Preferences__checkbox"
-            name="messageAudio"
-            onChange={onMessageAudioChange}
-          />
-        </SettingsRow>
+        {!isSignalWebRuntime && (
+          <SettingsRow>
+            <Checkbox
+              checked={hasAudioNotifications}
+              label={i18n('icu:audioNotificationDescription')}
+              moduleClassName="Preferences__checkbox"
+              name="audioNotification"
+              onChange={onAudioNotificationsChange}
+            />
+            <Checkbox
+              checked={hasMessageAudio}
+              description={i18n('icu:Preferences__message-audio-description')}
+              label={i18n('icu:Preferences__message-audio-title')}
+              moduleClassName="Preferences__checkbox"
+              name="messageAudio"
+              onChange={onMessageAudioChange}
+            />
+          </SettingsRow>
+        )}
         {!isSignalWebRuntime &&
           (notificationProfileCount > 0 ? (
             <FullWidthButton

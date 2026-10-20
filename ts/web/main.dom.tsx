@@ -389,7 +389,7 @@ async function buildInitialState(): Promise<{
         backupTier: storedSession
           ? BackupLevel.Paid
           : baseState.items.backupTier,
-        'audio-notification': webSettings.audioNotifications,
+        'audio-notification': false,
         'auto-download-attachment': webSettings.autoDownloadAttachment,
         autoConvertEmoji: webSettings.autoConvertEmoji,
         'badge-count-muted-conversations': webSettings.countMutedConversations,
@@ -399,7 +399,7 @@ async function buildInitialState(): Promise<{
         keepMutedChatsArchived: webSettings.keepMutedChatsArchived,
         pinnedConversationIds,
         linkPreviews: webSettings.linkPreviews,
-        audioMessage: webSettings.messageAudio,
+        audioMessage: false,
         navTabsCollapsed: webSettings.navTabsCollapsed,
         'notification-setting': webSettings.notificationContent,
         phoneNumberDiscoverability: webSettings.phoneNumberDiscoverability,

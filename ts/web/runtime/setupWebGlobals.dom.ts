@@ -3759,7 +3759,7 @@ function getWebSettingsStorageItems(
   settings: WebSettings = loadWebSettings()
 ): Partial<StorageAccessType> {
   return {
-    'audio-notification': settings.audioNotifications,
+    'audio-notification': false,
     'auto-download-attachment': settings.autoDownloadAttachment,
     autoConvertEmoji: settings.autoConvertEmoji,
     'badge-count-muted-conversations': settings.countMutedConversations,
@@ -3768,7 +3768,7 @@ function getWebSettingsStorageItems(
     emojiSkinToneDefault: settings.emojiSkinToneDefault,
     keepMutedChatsArchived: settings.keepMutedChatsArchived,
     linkPreviews: settings.linkPreviews,
-    audioMessage: settings.messageAudio,
+    audioMessage: false,
     navTabsCollapsed: settings.navTabsCollapsed,
     'notification-setting': settings.notificationContent,
     phoneNumberDiscoverability: settings.phoneNumberDiscoverability,
@@ -3789,7 +3789,7 @@ function updateWebSettingsStorageItem(
 ): void {
   switch (key) {
     case 'audio-notification':
-      updateWebSettings({ audioNotifications: Boolean(value) });
+      updateWebSettings({ audioNotifications: false });
       break;
     case 'auto-download-attachment':
       updateWebSettings({
@@ -3827,7 +3827,7 @@ function updateWebSettingsStorageItem(
       updateWebSettings({ linkPreviews: Boolean(value) });
       break;
     case 'audioMessage':
-      updateWebSettings({ messageAudio: Boolean(value) });
+      updateWebSettings({ messageAudio: false });
       break;
     case 'navTabsCollapsed':
       updateWebSettings({ navTabsCollapsed: Boolean(value) });
