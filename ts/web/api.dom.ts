@@ -45,6 +45,25 @@ type WebMessageChallengeHandler = (
   request: WebMessageChallengeRequest
 ) => Promise<void>;
 
+type RequestOfficialCaptcha = () => Promise<
+  | Readonly<{ status: 'completed'; captcha: string }>
+  | Readonly<{ status: 'cancelled' | 'unavailable' }>
+>;
+
+declare global {
+  interface Window {
+    signalOfficialCaptcha?: RequestOfficialCaptcha;
+  }
+}
+
+type OfficialCaptchaPrompt = {
+  request: WebMessageChallengeRequest;
+  element: HTMLElement;
+  busy: boolean;
+};
+
+let officialCaptchaPrompt: OfficialCaptchaPrompt | undefined;
+
 type HCaptchaApi = Readonly<{
   render: (
     container: HTMLElement | string,
@@ -141,7 +160,7 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
       }
     }
     const error = new HTTPError(
-      details
+      details && response.status !== 428
         ? `Request failed with status ${response.status}: ${details}`
         : `Request failed with status ${response.status}`,
       {
@@ -190,6 +209,98 @@ function getMessageChallengeRequest(
     runtimeSessionId,
     token,
   };
+}
+
+function dismissOfficialCaptchaPrompt(): void {
+  officialCaptchaPrompt?.element.remove();
+  officialCaptchaPrompt = undefined;
+}
+
+function showOfficialCaptchaPrompt(
+  request: WebMessageChallengeRequest,
+  requestCaptcha: RequestOfficialCaptcha
+): void {
+  if (!request.runtimeSessionId || request.runtimeSessionId !== currentMessageRuntimeSessionId) {
+    return;
+  }
+
+  if (officialCaptchaPrompt?.request.runtimeSessionId === request.runtimeSessionId) {
+    if (!officialCaptchaPrompt.busy) {
+      officialCaptchaPrompt.request = request;
+    }
+    return;
+  }
+  dismissOfficialCaptchaPrompt();
+
+  const element = document.createElement('aside');
+  Object.assign(element.style, {
+    position: 'fixed',
+    insetInlineEnd: '16px',
+    bottom: '72px',
+    maxWidth: 'calc(100% - 32px)',
+    zIndex: '1000',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    padding: '12px 16px',
+    border: '1px solid #d4d8df',
+    borderRadius: '8px',
+    background: '#fff',
+    color: '#1b1b1b',
+    boxShadow: '0 3px 12px #0002',
+  });
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  status.textContent = 'Signal 需要完成人机验证后才能发送消息。';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '开始验证';
+  Object.assign(button.style, {
+    padding: '6px 10px',
+    border: '1px solid #1a73e8',
+    borderRadius: '4px',
+    color: '#1a73e8',
+    background: '#fff',
+    whiteSpace: 'nowrap',
+  });
+  element.append(status, button);
+
+  const prompt: OfficialCaptchaPrompt = { request, element, busy: false };
+  officialCaptchaPrompt = prompt;
+  button.onclick = async () => {
+    if (prompt.busy || officialCaptchaPrompt !== prompt) {
+      return;
+    }
+    const { runtimeSessionId, token } = prompt.request;
+    prompt.busy = true;
+    button.disabled = true;
+    status.textContent = '请在 Signal 窗口完成验证，然后重新发送消息。';
+    try {
+      const result = await requestCaptcha();
+      if (officialCaptchaPrompt !== prompt || runtimeSessionId !== currentMessageRuntimeSessionId) {
+        return;
+      }
+      if (result.status === 'cancelled') {
+        status.textContent = '验证已取消。发送仍暂停，请在准备好后重新验证。';
+        return;
+      }
+      if (result.status !== 'completed') {
+        status.textContent = '无法加载 Signal 验证。请检查网络后重试。';
+        return;
+      }
+
+      await submitMessageChallenge({ captcha: result.captcha, runtimeSessionId, token });
+      if (officialCaptchaPrompt === prompt) {
+        dismissOfficialCaptchaPrompt();
+      }
+    } catch {
+      status.textContent = '未能完成 Signal 验证。请重试。';
+    } finally {
+      button.disabled = false;
+      prompt.busy = false;
+    }
+  };
+  document.body.append(element);
 }
 
 function getHCaptcha(): HCaptchaApi | undefined {
@@ -306,10 +417,15 @@ async function requestWebCaptcha(): Promise<string> {
     let isSettled = false;
 
     const cleanup = () => {
-      if (widgetId) {
-        getHCaptcha()?.remove?.(widgetId);
+      try {
+        if (widgetId) {
+          getHCaptcha()?.remove?.(widgetId);
+        }
+      } catch {
+        // SDK 清理失败也不能阻止弹窗关闭和验证任务结束。
+      } finally {
+        overlay.remove();
       }
-      overlay.remove();
     };
 
     const settle = (callback: () => void) => {
@@ -384,6 +500,15 @@ async function solveMessageChallengeIfNeeded(
 
   if (request.options && !request.options.includes('captcha')) {
     return false;
+  }
+
+  if (window.signalOfficialCaptcha) {
+    showOfficialCaptchaPrompt(request, window.signalOfficialCaptcha);
+    // 当前发送仍失败。只有人工验证得到 Signal 确认后，用户才能重新发送。
+    return false;
+  }
+  if (window.location.protocol === 'file:') {
+    throw new Error('请更新桌面客户端后完成 Signal 人机验证');
   }
 
   window.reduxActions?.network.setChallengeStatus('required');
@@ -594,6 +719,9 @@ export async function consumeMessageTransportStream({
       await onEvent(event);
       if (event.type === 'session') {
         runtimeSessionId = event.sessionId;
+        if (currentMessageRuntimeSessionId !== runtimeSessionId) {
+          dismissOfficialCaptchaPrompt();
+        }
         currentMessageRuntimeSessionId = event.sessionId;
       }
       if (event.streamEventId) {
@@ -628,6 +756,7 @@ export async function consumeMessageTransportStream({
     clearReadWatchdog();
     signal.removeEventListener('abort', abortStream);
     if (currentMessageRuntimeSessionId === runtimeSessionId) {
+      dismissOfficialCaptchaPrompt();
       currentMessageRuntimeSessionId = undefined;
     }
   }
